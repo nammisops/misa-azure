@@ -1,0 +1,61 @@
+"""Turn database errors into HTTP responses.
+
+The mapping goes by SQLSTATE (the error's code), never by message text. The
+codes come from db/004_error_codes.sql.
+"""
+
+import logging
+
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from psycopg import errors as pg
+from psycopg_pool import PoolTimeout
+
+log = logging.getLogger("misa.api")
+
+# Order matters only for readability: each class is a distinct SQLSTATE.
+STATUS_BY_ERROR: dict[type[psycopg.Error], int] = {
+    pg.InsufficientPrivilege: 403,         # 42501 not ADMIN / MERCH_OFFICER
+    pg.NoDataFound: 404,                   # P0002 order doesn't exist
+    pg.ObjectNotInPrerequisiteState: 409,  # 55000 invalid transition, out of stock
+    pg.CheckViolation: 409,                # 23514 a table constraint caught it (last line of defence)
+    pg.InvalidParameterValue: 400,         # 22023 empty cart, missing reason, bad quantity
+    pg.InvalidTextRepresentation: 400,     # 22P02 malformed value, e.g. a bad uuid in the cart
+}
+
+
+def _status_for(exc: psycopg.Error) -> int | None:
+    for cls, status in STATUS_BY_ERROR.items():
+        if isinstance(exc, cls):
+            return status
+    return None
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(psycopg.Error)
+    async def database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
+        status = _status_for(exc)
+        if status is not None:
+            # An expected rule violation. The message was written for humans
+            # in 002/004 and holds no secrets, so it's safe to return.
+            return JSONResponse(
+                status_code=status,
+                content={"detail": exc.diag.message_primary, "sqlstate": exc.sqlstate},
+            )
+
+        if isinstance(exc, psycopg.OperationalError):
+            # Can't reach the database: server stopped, firewall, wrong password.
+            log.error("database unavailable: %s", exc)
+            return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
+
+        # Anything else is a bug. Log everything, tell the client nothing.
+        log.exception("unexpected database error (sqlstate %s)", exc.sqlstate)
+        return JSONResponse(status_code=500, content={"detail": "Internal error"})
+
+    @app.exception_handler(PoolTimeout)
+    async def pool_timeout(request: Request, exc: PoolTimeout) -> JSONResponse:
+        # No connection became free within the pool timeout. Either every
+        # connection is busy or the database can't be reached at all.
+        log.error("no database connection available: %s", exc)
+        return JSONResponse(status_code=503, content={"detail": "Database unavailable"})

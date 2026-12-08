@@ -1,0 +1,51 @@
+# Local development: the API plus a throwaway Postgres 17 set up like Azure
+# (same roles, same migrations, same seed data). Doesn't touch Azure.
+#
+#   docker compose up --build -d     start both
+#   docker compose logs -f api       follow the API's logs
+#   docker compose down              stop (data kept)
+#   docker compose down -v           stop and delete the data (re-runs the migrations next time)
+#
+# The passwords below only exist inside this local setup.
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: misa
+      POSTGRES_PASSWORD: local-dev-only
+      LOCAL_ADMIN_PASSWORD: local-dev-only
+      LOCAL_APP_PASSWORD: local-dev-only
+    volumes:
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+      - ./db:/migrations:ro
+      - dbdata:/var/lib/postgresql/data
+    ports:
+      # 127.0.0.1 only: reachable from this Mac, not from the network.
+      # 5433 so it can't clash with a Postgres installed on the Mac itself.
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      # -h localhost on purpose: while the init script runs, Postgres only
+      # listens on a local socket, so this check passes only once setup is done.
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "postgres", "-d", "misa"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: misa
+      DB_USER: misa_app
+      DB_PASSWORD: local-dev-only
+      # No TLS inside this private Docker network. Azure always uses require.
+      DB_SSLMODE: disable
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  dbdata:

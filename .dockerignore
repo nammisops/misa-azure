@@ -1,0 +1,15 @@
+# Keep secrets and local clutter out of the image. Without this, COPY could
+# bake .env (the real database password) into an image that gets pushed to
+# a registry.
+.env
+.env.*
+.git
+.venv
+# ** = in any folder. A bare name only matches at the top level.
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+docs
+tests
+db
+docker

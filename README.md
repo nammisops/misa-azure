@@ -25,9 +25,20 @@ GitHub repo ──(Actions + OIDC)──▶ Azure Container Registry
 |---|---|---|---|
 | 1 | Azure account, CLI, resource group, budget alert | ✅ Done | [docs/01-setup.md](docs/01-setup.md) |
 | 2 | Port the database layer to Azure Postgres | ✅ Done | [docs/02-database.md](docs/02-database.md) |
-| 3 | Containerized FastAPI service | ⏳ Next | |
-| 4 | CI/CD with GitHub Actions + OIDC | ⬜ | |
+| 3 | Containerized FastAPI service | ✅ Done | [docs/03-api.md](docs/03-api.md) |
+| 4 | CI/CD with GitHub Actions + OIDC | ⏳ Next | |
 | 5 | Concurrency proof (50 parallel transitions) | ⬜ | |
+
+## Run it locally
+
+```bash
+docker compose up --build -d                  # API on localhost:8000 + a local Postgres set up like Azure
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest                                        # 20 end-to-end tests
+```
+
+Interactive API docs: http://localhost:8000/docs. Identity is a stand-in `X-User-Id` header for now, not real authentication: see [docs/03-api.md](docs/03-api.md).
 
 ## Tech
 
