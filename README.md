@@ -2,6 +2,8 @@
 
 Porting one part of **MISA**, its order state machine, from Supabase to Microsoft Azure. Then putting a containerized Python API in front of it and deploying it with GitHub Actions.
 
+MISA itself is a team project. This repo is my own port of its order system, trimmed down and adapted for Azure.
+
 The goal is hands-on practice with the stack that comes up in industry cloud roles: Python, Docker, Azure-hosted apps, CI/CD and PostgreSQL. A second goal is understanding which parts of my original app were real Postgres features and which were Supabase conveniences.
 
 ## Architecture
@@ -22,8 +24,8 @@ GitHub repo ──(Actions + OIDC)──▶ Azure Container Registry
 | Phase | What | Status | Notes |
 |---|---|---|---|
 | 1 | Azure account, CLI, resource group, budget alert | ✅ Done | [docs/01-setup.md](docs/01-setup.md) |
-| 2 | Port the database layer to Azure Postgres | 🚧 In progress | [docs/02-database.md](docs/02-database.md) |
-| 3 | Containerized FastAPI service | ⬜ | |
+| 2 | Port the database layer to Azure Postgres | ✅ Done | [docs/02-database.md](docs/02-database.md) |
+| 3 | Containerized FastAPI service | ⏳ Next | |
 | 4 | CI/CD with GitHub Actions + OIDC | ⬜ | |
 | 5 | Concurrency proof (50 parallel transitions) | ⬜ | |
 
