@@ -22,7 +22,7 @@ GitHub repo ──(Actions + OIDC)──▶ Azure Container Registry
 | Phase | What | Status | Notes |
 |---|---|---|---|
 | 1 | Azure account, CLI, resource group, budget alert | ✅ Done | [docs/01-setup.md](docs/01-setup.md) |
-| 2 | Port the database layer to Azure Postgres | ⏳ Next | |
+| 2 | Port the database layer to Azure Postgres | 🚧 In progress | [docs/02-database.md](docs/02-database.md) |
 | 3 | Containerized FastAPI service | ⬜ | |
 | 4 | CI/CD with GitHub Actions + OIDC | ⬜ | |
 | 5 | Concurrency proof (50 parallel transitions) | ⬜ | |
