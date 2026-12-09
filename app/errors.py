@@ -25,6 +25,14 @@ STATUS_BY_ERROR: dict[type[psycopg.Error], int] = {
 }
 
 
+# Postgres rolled the whole transaction back because it collided with another
+# one: 40P01 deadlock, 40001 serialization failure. Nothing was changed, so
+# the same request can simply be sent again. In psycopg these are subclasses
+# of OperationalError, so they must be caught before the "database
+# unavailable" branch below, or a deadlock gets logged as an outage.
+RETRYABLE_ERRORS = (pg.DeadlockDetected, pg.SerializationFailure)
+
+
 def _status_for(exc: psycopg.Error) -> int | None:
     for cls, status in STATUS_BY_ERROR.items():
         if isinstance(exc, cls):
@@ -42,6 +50,18 @@ def register_error_handlers(app: FastAPI) -> None:
             return JSONResponse(
                 status_code=status,
                 content={"detail": exc.diag.message_primary, "sqlstate": exc.sqlstate},
+            )
+
+        if isinstance(exc, RETRYABLE_ERRORS):
+            # The database is fine; two transactions got in each other's way.
+            # Since db/005_lock_order.sql this shouldn't happen, so a warning
+            # here points at a lock-order bug, not at the server.
+            log.warning("transaction rolled back by Postgres (sqlstate %s): %s",
+                        exc.sqlstate, exc.diag.message_primary)
+            return JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "1"},
+                content={"detail": "Conflicting update, please retry", "sqlstate": exc.sqlstate},
             )
 
         if isinstance(exc, psycopg.OperationalError):
