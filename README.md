@@ -1,5 +1,7 @@
 # MISA on Azure
 
+[![CI/CD](https://github.com/nammisops/misa-azure/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/nammisops/misa-azure/actions/workflows/ci-cd.yml)
+
 Porting one part of **MISA**, its order state machine, from Supabase to Microsoft Azure. Then putting a containerized Python API in front of it and deploying it with GitHub Actions.
 
 MISA itself is a team project. This repo is my own port of its order system, trimmed down and adapted for Azure.
@@ -26,8 +28,8 @@ GitHub repo ──(Actions + OIDC)──▶ Azure Container Registry
 | 1 | Azure account, CLI, resource group, budget alert | ✅ Done | [docs/01-setup.md](docs/01-setup.md) |
 | 2 | Port the database layer to Azure Postgres | ✅ Done | [docs/02-database.md](docs/02-database.md) |
 | 3 | Containerized FastAPI service | ✅ Done | [docs/03-api.md](docs/03-api.md) |
-| 4 | CI/CD with GitHub Actions + OIDC | ⏳ Next | |
-| 5 | Concurrency proof (50 parallel transitions) | ⬜ | |
+| 4 | CI/CD with GitHub Actions + OIDC | ✅ Done | [docs/04-cicd.md](docs/04-cicd.md) |
+| 5 | Concurrency proof (50 parallel transitions) | ⏳ Next | |
 
 ## Run it locally
 
@@ -37,6 +39,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest                                        # 20 end-to-end tests
 ```
+
+The same tests run on every pull request in GitHub Actions, and merging to `main` deploys to Azure: see [docs/04-cicd.md](docs/04-cicd.md).
 
 Interactive API docs: http://localhost:8000/docs. Identity is a stand-in `X-User-Id` header for now, not real authentication: see [docs/03-api.md](docs/03-api.md).
 
