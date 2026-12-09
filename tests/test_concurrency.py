@@ -12,6 +12,14 @@ checks the numbers that matter: inventory, and the order_events audit trail.
 With BASE_URL left at localhost, ADMIN_DB_URL defaults to the compose
 database. Against Azure it must be set, so a test can never check the wrong
 database by accident.
+
+Stock used per run (confirming moves stock out of on_hand for good):
+  A  1 SHIRT-M (the confirm case)
+  B  1 SHIRT-M per round that confirm wins: about 3 of 10, at most 10
+  C  none (the winners are cancelled afterwards)
+  D  none (reject and cancel only)
+On compose and in CI the database is fresh, so this only matters on Azure.
+Each test skips itself if there isn't enough stock free.
 """
 
 import asyncio
@@ -31,10 +39,13 @@ LOCAL_ADMIN_DB_URL = "postgresql://misaadmin:local-dev-only@localhost:5433/misa"
 OFFICER = "00000000-0000-0000-0000-00000000a002"
 STAFF = {"X-User-Id": OFFICER}
 
-SHIRT_M = "00000000-0000-0000-0000-0000000000c1"
-CAP = "00000000-0000-0000-0000-0000000000c3"
+SHIRT_M = "00000000-0000-0000-0000-0000000000c1"   # 20 in the seed
+SHIRT_XL = "00000000-0000-0000-0000-0000000000c2"  # 5 in the seed; only scenario C uses it
+CAP = "00000000-0000-0000-0000-0000000000c3"       # 10 in the seed
 
+ACTIONS = ["confirm", "reject", "cancel"]
 EVENT_FOR_ACTION = {"confirm": "CONFIRMED", "reject": "REJECTED", "cancel": "CANCELLED"}
+PAYMENT_AFTER = {"PAID": "confirm", "REJECTED": "reject", "CANCELLED": "cancel"}
 
 
 # --- Fixtures and helpers -----------------------------------------------------
@@ -86,14 +97,58 @@ def cart(variant_ids: list[str]) -> dict:
     }
 
 
-def stock(db) -> dict[str, tuple[int, int]]:
-    """(on_hand, reserved) for the variants these tests use."""
+def stock(db, variant_ids=(SHIRT_M, CAP)) -> dict[str, tuple[int, int]]:
+    """(on_hand, reserved) per variant."""
     rows = db.execute(
         "select variant_id::text as variant_id, on_hand, reserved from inventory"
         " where variant_id = any(%s::uuid[])",
-        [[SHIRT_M, CAP]],
+        [list(variant_ids)],
     ).fetchall()
     return {r["variant_id"]: (r["on_hand"], r["reserved"]) for r in rows}
+
+
+def free(on_hand_reserved: tuple[int, int]) -> int:
+    on_hand, reserved = on_hand_reserved
+    return on_hand - reserved
+
+
+def need(db, variant_id: str, units: int) -> None:
+    """Skip the test if fewer than `units` of this variant are free."""
+    available = free(stock(db, [variant_id])[variant_id])
+    if available < units:
+        pytest.skip(f"needs {units} free units of {variant_id}, only {available} free")
+
+
+def expected_stock(before: tuple[int, int], action: str, qty: int = 1) -> tuple[int, int]:
+    """Stock after `action` on one order holding `qty` units, done exactly once.
+
+    confirm turns the reservation into a sale (both numbers drop);
+    reject and cancel only give the reservation back.
+    """
+    on_hand, reserved = before
+    if action == "confirm":
+        return on_hand - qty, reserved - qty
+    return on_hand, reserved - qty
+
+
+def place(api, placed: list[str], variant_ids: list[str]) -> str:
+    """Check out one cart, one request at a time (setup, not part of a race)."""
+    r = api.post("/orders", json=cart(variant_ids))
+    assert r.status_code == 201, r.text
+    placed.append(r.json()["order_id"])
+    return r.json()["order_id"]
+
+
+def payment_of(db, order_id: str) -> str:
+    return db.execute("select payment::text as payment from orders where id = %s",
+                      [order_id]).fetchone()["payment"]
+
+
+def transition(order_id: str, action: str) -> tuple[str, dict, dict]:
+    """One staff action as a (path, body, headers) request for send_all."""
+    return (f"/orders/{order_id}/transitions",
+            {"action": action, "reason": "concurrency test", "note": "concurrency test"},
+            STAFF)
 
 
 def payment_events(db, order_ids: list[str]) -> dict[str, list[str]]:
@@ -137,6 +192,165 @@ def warm_up_pool() -> None:
         asyncio.run(send_all(missing))
 
 
+@pytest.fixture(scope="module")
+def warm():
+    """Warm the pool once for the whole file. It stays grown between tests:
+    psycopg_pool only closes idle connections after 10 minutes."""
+    warm_up_pool()
+
+
+# --- A: the same action, many times at once -----------------------------------
+
+SAME_ACTION_REQUESTS = 50
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+def test_a_same_action_at_once_takes_effect_once(api, db, placed, warm, action):
+    """50 identical requests on one order, e.g. a staff member hammering "Confirm".
+
+    All 50 should get 200: the actions are idempotent, so the first one does
+    the work and the other 49, once they get the order's row lock, see it's
+    already done and change nothing. The status codes therefore can't show
+    whether the work happened once or 50 times. The database can:
+
+      - stock moved by exactly one order's worth
+      - exactly one payment event for the order
+
+    A bystander order holds a SHIRT-M the whole time. Without it, a double
+    release would drive `reserved` below zero and the table's CHECK constraint
+    would catch it. With it, `reserved` stays positive, so only this test's
+    exact comparison can catch a double release. It also checks the
+    bystander's reservation survives.
+    """
+    need(db, SHIRT_M, 2)
+    bystander = place(api, placed, [SHIRT_M])
+    target = place(api, placed, [SHIRT_M])
+    before = stock(db, [SHIRT_M])[SHIRT_M]
+
+    responses = asyncio.run(send_all([transition(target, action)] * SAME_ACTION_REQUESTS))
+
+    statuses = Counter(r.status_code for r in responses)
+    after = stock(db, [SHIRT_M])[SHIRT_M]
+    events = payment_events(db, [target]).get(target, [])
+    print(f"\nA ({action}): {SAME_ACTION_REQUESTS} requests -> {dict(statuses)};"
+          f" SHIRT-M (on_hand, reserved) {before} -> {after}; events {events}")
+
+    assert after == expected_stock(before, action), "stock didn't move exactly once"
+    assert events == [EVENT_FOR_ACTION[action]], "expected exactly one payment event"
+    assert payment_of(db, bystander) == "SUBMITTED"
+    assert statuses == {200: SAME_ACTION_REQUESTS}
+
+
+# --- B: confirm, reject and cancel race on one order --------------------------
+
+MIXED_ROUNDS = 10
+MIXED_PER_ACTION = 10     # 30 requests per round
+
+
+def test_b_mixed_actions_exactly_one_wins(api, db, placed, warm):
+    """Confirm, reject and cancel on the same order, all at once, 10 rounds.
+
+    The double-release bug in the original MISA: reject and cancel both
+    released stock, and neither refused an order the other had already
+    handled. Here whichever action gets the order's row lock first wins.
+    Every later request either repeats the winner (a no-op, 200) or is a
+    different action on an order no longer SUBMITTED (refused, 409).
+
+    Per round, the database decides who won (the order's final payment
+    status), and the test checks against that:
+      - stock moved exactly once, the way the winning action moves it
+      - exactly one payment event, the winner's
+      - all 10 of the winner's requests got 200, all 20 others 409
+
+    The order of the requests rotates each round, so no action is always sent
+    first. The same bystander as in A holds a SHIRT-M throughout.
+    """
+    need(db, SHIRT_M, MIXED_ROUNDS + 1)
+    bystander = place(api, placed, [SHIRT_M])
+    winners: Counter = Counter()
+
+    for round_no in range(MIXED_ROUNDS):
+        target = place(api, placed, [SHIRT_M])
+        before = stock(db, [SHIRT_M])[SHIRT_M]
+
+        # confirm, reject, cancel, confirm, ... starting one later each round
+        first = round_no % len(ACTIONS)
+        actions = (ACTIONS[first:] + ACTIONS[:first]) * MIXED_PER_ACTION
+        responses = asyncio.run(send_all([transition(target, a) for a in actions]))
+
+        by_action = {a: Counter() for a in ACTIONS}
+        for action, r in zip(actions, responses):
+            by_action[action][r.status_code] += 1
+
+        winner = PAYMENT_AFTER.get(payment_of(db, target))
+        after = stock(db, [SHIRT_M])[SHIRT_M]
+        events = payment_events(db, [target]).get(target, [])
+        winners[winner] += 1
+        where = f"round {round_no}: winner {winner}, statuses {by_action}, events {events}"
+
+        assert winner is not None, f"order still SUBMITTED; {where}"
+        assert after == expected_stock(before, winner), f"stock {before} -> {after}; {where}"
+        assert events == [EVENT_FOR_ACTION[winner]], where
+        for action, statuses in by_action.items():
+            expected = {200: MIXED_PER_ACTION} if action == winner else {409: MIXED_PER_ACTION}
+            assert statuses == expected, where
+
+    print(f"\nB: {MIXED_ROUNDS} rounds x {len(ACTIONS) * MIXED_PER_ACTION} requests;"
+          f" winners {dict(winners)}")
+    assert payment_of(db, bystander) == "SUBMITTED"
+
+
+# --- C: checkouts racing for the last units -----------------------------------
+
+LAST_UNITS_CHECKOUTS = 50
+
+
+def test_c_last_units_are_never_oversold(api, db, placed, warm):
+    """50 checkouts at once for SHIRT-XL, which has only a few units free.
+
+    Half the carts are [SHIRT-XL], half [CAP, SHIRT-XL]. A two-item cart
+    reserves its CAP first, then finds no SHIRT-XL left: create_order must
+    then undo the CAP too (all or nothing).
+
+    Passes when:
+      - exactly as many checkouts succeed as there were units free; the rest
+        get 409 "Not enough stock", and nothing gets a 5xx
+      - SHIRT-XL ends fully reserved (reserved == on_hand), never beyond
+      - CAP's reservations went up only by the two-item carts that succeeded
+      - after cancelling the winners, stock is exactly where it started,
+        so the test uses up nothing
+    """
+    before = stock(db, [SHIRT_XL, CAP])
+    free_xl, free_cap = free(before[SHIRT_XL]), free(before[CAP])
+    if free_xl < 1 or free_cap < free_xl:
+        pytest.skip(f"needs some free SHIRT-XL ({free_xl}) and at least as many free CAPs ({free_cap})")
+
+    carts = [[SHIRT_XL] if i % 2 == 0 else [CAP, SHIRT_XL] for i in range(LAST_UNITS_CHECKOUTS)]
+    responses = asyncio.run(send_all([("/orders", cart(c), {}) for c in carts]))
+
+    won = [(c, r.json()["order_id"]) for c, r in zip(carts, responses) if r.status_code == 201]
+    placed.extend(oid for _, oid in won)
+    statuses = Counter(r.status_code for r in responses)
+    refusals = {r.json()["detail"].split(" (")[0] for r in responses if r.status_code == 409}
+    sold_out = stock(db, [SHIRT_XL, CAP])
+    caps_won = sum(1 for c, _ in won if CAP in c)
+
+    cancel_all(api, [oid for _, oid in won])
+    after = stock(db, [SHIRT_XL, CAP])
+
+    print(f"\nC: {LAST_UNITS_CHECKOUTS} checkouts for {free_xl} free SHIRT-XL -> {dict(statuses)}"
+          f"\n   (on_hand, reserved) before {before}"
+          f"\n                       sold out {sold_out}"
+          f"\n                       after cancelling the winners {after}")
+
+    xl_on_hand = before[SHIRT_XL][0]
+    assert sold_out[SHIRT_XL] == (xl_on_hand, xl_on_hand), "SHIRT-XL not exactly sold out"
+    assert sold_out[CAP] == (before[CAP][0], before[CAP][1] + caps_won), "CAP reservations leaked"
+    assert after == before, "cancelling the winners didn't restore stock"
+    assert statuses == {201: free_xl, 409: LAST_UNITS_CHECKOUTS - free_xl}
+    assert all(d.startswith("Not enough stock") for d in refusals), refusals
+
+
 # --- D: opposite item order must not deadlock ---------------------------------
 
 ROUNDS = 5
@@ -144,7 +358,7 @@ ORDERS_PER_ROUND = 10       # each holds 1 SHIRT-M + 1 CAP (CAP has 10 in the se
 CHECKOUTS_PER_ROUND = 4     # new [SHIRT-M, CAP] checkouts racing the transitions
 
 
-def test_d_opposite_item_order_does_not_deadlock(api, db, placed):
+def test_d_opposite_item_order_does_not_deadlock(api, db, placed, warm):
     """Transitions on orders with the same items in opposite order, all at once.
 
     Half the orders are carts [SHIRT-M, CAP], half [CAP, SHIRT-M]. Reject and
@@ -171,12 +385,10 @@ def test_d_opposite_item_order_does_not_deadlock(api, db, placed):
     correct. What a deadlock breaks is the request, not the numbers.
     """
     before = stock(db)
-    free = min(on_hand - reserved for on_hand, reserved in before.values())
-    n = min(ORDERS_PER_ROUND, free)
+    free_units = min(free(v) for v in before.values())
+    n = min(ORDERS_PER_ROUND, free_units)
     if n < 4:
-        pytest.skip(f"only {free} units free of SHIRT-M or CAP; need at least 4")
-
-    warm_up_pool()
+        pytest.skip(f"only {free_units} units free of SHIRT-M or CAP; need at least 4")
 
     race_orders: list[str] = []
     won_by: dict[str, str] = {}       # order id -> the action whose request got 200
