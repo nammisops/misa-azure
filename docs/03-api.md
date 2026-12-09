@@ -41,6 +41,9 @@ curl -X POST localhost:8000/orders/<order_id>/transitions \
 | No `X-User-Id` on a transition | (checked by the API) | 401 |
 | Malformed request (bad uuid, unknown action) | (checked by FastAPI) | 422 |
 | Database unreachable, or no free connection within 10 s | (connection error) | 503 |
+| Transaction rolled back by a deadlock or serialization conflict (added in Phase 5) | `40P01`, `40001` | 503 + `Retry-After: 1` |
+
+The last two rows share a status code, but the log and the body tell them apart. An outage logs `database unavailable`. A conflict logs a warning with its SQLSTATE and returns `"sqlstate"` in the body. A conflict is safe to retry: Postgres rolled the whole transaction back. In Phase 5 a deadlock first showed up as "database unavailable", because psycopg counts it as an `OperationalError`. See [05-concurrency.md](05-concurrency.md).
 
 `GET /orders/{id}` returns **404, not 403**, when a non-staff caller asks for an order. RLS hides the row, so the API can't tell "doesn't exist" from "not allowed to see it", and a 404 for both doesn't reveal which order ids exist.
 

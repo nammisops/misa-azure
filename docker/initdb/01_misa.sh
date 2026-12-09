@@ -15,7 +15,7 @@ grant usage on schema public to misa_app;
 SQL
 
 # Then the migrations, in order, as misaadmin, exactly as they ran on Azure.
-for f in 001_tables.sql 002_functions.sql 003_rls.sql 004_error_codes.sql seed_dev.sql; do
+for f in 001_tables.sql 002_functions.sql 003_rls.sql 004_error_codes.sql 005_lock_order.sql seed_dev.sql; do
   echo "loading $f"
   psql -v ON_ERROR_STOP=1 --single-transaction --quiet \
        --username misaadmin --dbname "$POSTGRES_DB" -f "/migrations/$f"
