@@ -20,6 +20,10 @@ Stock used per run (confirming moves stock out of on_hand for good):
   D  none (reject and cancel only)
 On compose and in CI the database is fresh, so this only matters on Azure.
 Each test skips itself if there isn't enough stock free.
+
+Scenario E isn't a test of its own: db/demo/no_row_lock.sql removes the
+order row lock on a local compose database, so you can watch A and B catch
+what that lock prevents. See that file's header.
 """
 
 import asyncio
@@ -57,7 +61,8 @@ def db():
     url = os.environ.get("ADMIN_DB_URL")
     if url is None:
         if not BASE_URL.startswith(("http://localhost", "http://127.0.0.1")):
-            pytest.fail(f"Set ADMIN_DB_URL to the database behind {BASE_URL}")
+            pytest.fail(f"BASE_URL is {BASE_URL}: set ADMIN_DB_URL to the database behind it,"
+                        " or `unset BASE_URL` to test docker compose")
         url = LOCAL_ADMIN_DB_URL
     with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
         yield conn
