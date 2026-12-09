@@ -177,7 +177,7 @@ Also checked: with the database stopped, order requests return `503` after the 1
 az postgres flexible-server start -g misa-rg -n misa-db-imman
 az postgres flexible-server stop  -g misa-rg -n misa-db-imman
 
-# Ship a new version
+# Ship a new version by hand (since Phase 4, merging to main does this: docs/04-cicd.md)
 docker buildx build --platform linux/amd64 -t misaacrimman.azurecr.io/misa-api:<tag> --load .
 docker push misaacrimman.azurecr.io/misa-api:<tag>
 az containerapp update -g misa-rg -n misa-api --image misaacrimman.azurecr.io/misa-api:<tag>
