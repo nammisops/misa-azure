@@ -108,7 +108,7 @@ Decisions in [`ci-cd.yml`](../.github/workflows/ci-cd.yml):
 | PR #1 | pull request | ✅ 20/20 tests in 0.21 s | skipped (pull requests never deploy) |
 | merge of PR #1 | push to `main` | ✅ 20/20, job took 36 s | ✅ 1 min 28 s: OIDC login, push, rollout |
 
-The first deploy created revision `misa-api--0000002` running `misa-api:10ac040…`, the merge commit. The check step had to wait: for the first ~20 s the new revision reported `health=None` and the old one was still the "ready" one, then it switched. Without that loop the job would have finished green before Azure knew whether the container started.
+The first deploy created revision `misa-api--0000002`, running an image tagged with that merge's commit SHA. (I later combined the Phase 4 commits into one, so that SHA is no longer in `main`'s history; the app now runs the image tagged with the combined commit.) The check step had to wait: for the first ~20 s the new revision reported `health=None` and the old one was still the "ready" one, then it switched. Without that loop the job would have finished green before Azure knew whether the container started.
 
 Then, from my Mac (the only IP the app accepts), against the deployed app with the database started: `/healthz` → `200`, and the 20 end-to-end tests pass in 2.1 s. The database was stopped again afterwards.
 
