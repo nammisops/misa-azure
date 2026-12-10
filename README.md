@@ -70,7 +70,9 @@ docker compose down -v                        # stop and delete the local data
 
 The same tests run on every pull request in GitHub Actions, and merging to `main` deploys to Azure: see [docs/04-cicd.md](docs/04-cicd.md). Both test files can also run against the deployed app (`BASE_URL=...`): see [docs/05-concurrency.md](docs/05-concurrency.md).
 
-Interactive API docs: http://localhost:8000/docs.
+`main` is protected by a ruleset ([.github/rulesets/protect-main.json](.github/rulesets/protect-main.json)): changes go in only through a pull request whose tests pass, squash merge only, no force pushes or branch deletion.
+
+Interactive API docs: http://localhost:8000/docs. Read more here
 
 ## Known limitations
 
