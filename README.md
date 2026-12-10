@@ -72,7 +72,7 @@ The same tests run on every pull request in GitHub Actions, and merging to `main
 
 `main` is protected by a ruleset ([.github/rulesets/protect-main.json](.github/rulesets/protect-main.json)): changes go in only through a pull request whose tests pass, squash merge only, no force pushes or branch deletion.
 
-Interactive API docs: http://localhost:8000/docs.
+Interactive API docs: http://localhost:8000/docs. Read more here
 
 ## Known limitations
 
