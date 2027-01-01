@@ -55,6 +55,14 @@ I set this up in **Cost Management → Budgets**: `misa-budget`, $10/month, with
 
 A budget **only warns**; it doesn't stop spending. Cost data can also lag by several hours, so it's an early warning, not a hard limit.
 
+**Where the budget lives (checked after Phase 5):** `misa-budget` is scoped to the **billing account** (a Microsoft Customer Agreement), not to the subscription or to `misa-rg`, so it covers every charge on that billing account. That's why `az consumption budget list`, which looks at the subscription, returns `[]`. The budget only shows up when you ask the billing account:
+
+```bash
+az billing account list --query "[].name" -o tsv
+az rest --method get --url "https://management.azure.com/providers/Microsoft.Billing/billingAccounts/<name>/providers/Microsoft.Consumption/budgets?api-version=2023-05-01" \
+  --query "value[].{name:name, amount:properties.amount, grain:properties.timeGrain}"
+```
+
 ## Problems I hit
 
 | Problem | Cause | Fix |
