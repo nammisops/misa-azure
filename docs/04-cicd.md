@@ -112,6 +112,28 @@ The first deploy created revision `misa-api--0000002`, running an image tagged w
 
 Then, from my Mac (the only IP the app accepts), against the deployed app with the database started: `/healthz` → `200`, and the 20 end-to-end tests pass in 2.1 s. The database was stopped again afterwards.
 
+### 7. Rollback drill and branch protection (after Phase 5)
+
+I tested a rollback with the same command as in Day-to-day below (`az containerapp update --image misaacrimman.azurecr.io/misa-api:<sha>`):
+
+| Step | Revision | Image | Result |
+|---|---|---|---|
+| Before | `misa-api--0000006` | `76e2b30` | Healthy, 100% of traffic |
+| Roll back | `misa-api--0000007` | `44c1602` | command returned in 17 s, old revision fully replaced after 66 s, Healthy, `/healthz` 200 |
+| Roll forward | `misa-api--0000008` | `76e2b30` | 17 s / 71 s, Healthy, `/healthz` 200 |
+
+The database stayed stopped: `/healthz` doesn't touch it. A rollback like this is a manual change outside CI, so I rolled forward straight away. The app should always run the image of `main`'s latest commit.
+
+`main` is now protected by a repository ruleset, `protect-main` ([`.github/rulesets/protect-main.json`](../.github/rulesets/protect-main.json), created with `gh api repos/nammisops/misa-azure/rulesets --method POST --input <file>`). Changes only go in through a pull request, the `Test (compose + pytest)` check must pass, merges are squash only, and force pushes and deleting `main` are blocked, with no bypass. A direct push to `main` is rejected:
+
+```
+remote: error: GH013: Repository rule violations found for refs/heads/main.
+remote: - Changes must be made through a pull request.
+remote: - Required status check "Test (compose + pytest)" is expected.
+```
+
+PR #4 couldn't be merged until its check had passed. "Never a red or cancelled run on `main`" (see Problems I hit) is now enforced, not just a habit. The cost: rewriting `main`'s history, as I did in this phase, now means disabling the ruleset first.
+
 ## Day-to-day
 
 ```bash
